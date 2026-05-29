@@ -34,6 +34,10 @@ struct EncoderData {
 // put function declarations here:
 uint16_t packCommand(uint16_t command);
 EncoderData readEncoder(uint8_t csPin);
+void handleSerialCommands();
+float getFilteredAngle(int pin);
+void updateMotorControl(float currentAngle, float dt);
+void printTelemetry(float error, float currentAngle);
 
 // --- Serial Buffer State ---
 char serialBuffer[16]; // 16 bytes is plenty for a float like "180.55\n"
@@ -89,8 +93,32 @@ void setup() {
 }
 
 void loop() {
+  // 1. Check for incoming overrides
+  handleSerialCommands();
 
-  // --- Non-Blocking Serial Command Listener ---
+  // 2. Calculate global time delta
+  uint32_t currentTime = micros();
+  float dt = (currentTime - lastTime) / 1000000.0; 
+  
+  // 3. Update sensor telemetry
+  float currentAngle = getFilteredAngle(ENCODER_CS);
+  
+  // 4. Compute control law and update motor setpoints
+  updateMotorControl(currentAngle, dt);
+
+  // 5. Execute hardware pulses (Must run every loop, unblocked)
+  motor1.runSpeed();
+
+  // 6. Push telemetry to the terminal
+  float error = setpoint - currentAngle;
+  printTelemetry(error, currentAngle);
+
+  // 7. Cleanup
+  lastTime = currentTime;
+}
+
+void handleSerialCommands() {
+    // --- Non-Blocking Serial Command Listener ---
   while (Serial.available() > 0) {
     char c = Serial.read();
     
@@ -114,13 +142,11 @@ void loop() {
       serialIndex++;
     }
   }
+}
 
-  
-uint32_t currentTime = micros();
-  float dt = (currentTime - lastTime) / 1000000.0; // Time delta in seconds
-  
+float getFilteredAngle(int pin) {  
  // 1. Read Raw Sensor
-  EncoderData waist = readEncoder(ENCODER_CS);
+  EncoderData waist = readEncoder(pin);
   float rawAngle = (waist.angleRaw * 360.0) / 16384.0;
 
   // 2. Calculate the Delta (Change since last loop)
@@ -143,14 +169,14 @@ uint32_t currentTime = micros();
   // We can safely EMA filter it to kill the 1-bit static.
   static float filteredAngle = continuousAngle;
   filteredAngle = (0.8 * filteredAngle) + (0.2 * continuousAngle);
-  
-  // Use the smoothed angle for all PID math
-  float currentAngle = filteredAngle;
-  
-  // 2. Calculate Error
+
+  return filteredAngle;
+}
+
+void updateMotorControl(float currentAngle, float dt) {
   float error = setpoint - currentAngle;
 
-  // 3. The Deadband Check
+  //The Deadband Check
   if (abs(error) <= DEADBAND) {
     integral = 0; // Prevent windup while resting
     // Do not pulse the motor
@@ -175,17 +201,11 @@ uint32_t currentTime = micros();
     motor1.setSpeed(-output);
     
   }
-
-  motor1.runSpeed();
-
-  /*
-  // Cleanup for next loop
   lastError = error;
-  lastTime = currentTime;
+}
 
-  */
-
-  if (millis() - encoderTimer > 100) //125 ms will be able to make 8 readings in a sec which is enough for 60 RPM
+void printTelemetry(float error, float currentAngle) {
+    if (millis() - encoderTimer > 100) //125 ms will be able to make 8 readings in a sec which is enough for 60 RPM
   {
     Serial.print("Error: ");
     Serial.print(error);
