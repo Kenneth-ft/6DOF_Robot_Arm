@@ -134,3 +134,29 @@ dist
 .yarn/build-state.yml
 .yarn/install-state.gz
 .pnp.*
+
+# PlatformIO Local Directories
+.pio/
+.pioenvs/
+.piolibdeps/
+.clang_complete
+.gcc-flags.json
+.mxproject
+
+# IDE Specific files (VS Code / CLion / Eclipse)
+.vscode/
+.idea/
+*.launch
+.settings/
+.cproject
+.project
+
+# Python compiled files (PlatformIO build engine)
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Operating System files
+.DS_Store
+Thumbs.db
