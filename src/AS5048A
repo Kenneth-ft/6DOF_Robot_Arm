@@ -1,0 +1,88 @@
+#include <SPI.h>
+
+// --- Global Settings ---
+SPISettings encoderSettings(10000000, MSBFIRST, SPI_MODE1); 
+
+// --- Command Definitions ---
+#define CMD_READ    0x4000
+#define REG_CLRERR  0x0001
+#define REG_AGC     0x3FFD
+#define REG_MAG     0x3FFE
+#define REG_ANGLE   0x3FFF
+
+// --- Data Structure ---
+struct EncoderData {
+  uint16_t angleRaw;
+  uint16_t magRaw;
+  uint8_t agc;
+  bool alarmLo; // Magnet too weak
+  bool alarmHi; // Magnet too strong
+  bool error;   // Communication or hardware fault
+};
+
+// --- The "Flex" Parity Calculator ---
+// Instead of a clunky 16-step for-loop, we use the GCC compiler's 
+// built-in hardware parity counter. It is blisteringly fast.
+uint16_t packCommand(uint16_t command) {
+  command &= 0x7FFF; // Ensure bit 15 is clear
+  uint16_t parity = __builtin_parity(command); // Returns 1 if odd number of 1s
+  return command | (parity << 15); // Append even parity to bit 15
+}
+
+// --- The Main Read Function ---
+EncoderData readEncoder(uint8_t csPin) {
+  EncoderData data = {0, 0, 0, false, false, false}; // Initialize blank
+
+  SPI.beginTransaction(encoderSettings);
+
+  // 1. Send READ AGC 
+  uint16_t cmdAGC = packCommand(CMD_READ | REG_AGC);
+  digitalWrite(csPin, LOW); delayMicroseconds(1);
+  SPI.transfer16(cmdAGC); // Discard response (it's from an unknown previous command)
+  digitalWrite(csPin, HIGH); delayMicroseconds(1);
+
+  // 2. Send READ MAG, Receive AGC
+  uint16_t cmdMAG = packCommand(CMD_READ | REG_MAG);
+  digitalWrite(csPin, LOW); delayMicroseconds(1);
+  uint16_t respAGC = SPI.transfer16(cmdMAG);
+  digitalWrite(csPin, HIGH); delayMicroseconds(1);
+
+  // 3. Send READ ANGLE, Receive MAG
+  uint16_t cmdANGLE = packCommand(CMD_READ | REG_ANGLE);
+  digitalWrite(csPin, LOW); delayMicroseconds(1);
+  uint16_t respMAG = SPI.transfer16(cmdANGLE);
+  digitalWrite(csPin, HIGH); delayMicroseconds(1);
+
+  // 4. Send NOP, Receive ANGLE
+  uint16_t cmdNOP = 0x0000; // NOP requires no parity
+  digitalWrite(csPin, LOW); delayMicroseconds(1);
+  uint16_t respANGLE = SPI.transfer16(cmdNOP);
+  digitalWrite(csPin, HIGH);
+
+  SPI.endTransaction();
+
+  // --- Error Handling ---
+  // Bit 14 is the error flag. If any response has it high, we have a problem.
+  if ((respAGC & 0x4000) || (respMAG & 0x4000) || (respANGLE & 0x4000)) {
+    data.error = true;
+    
+    // Send Clear Error Command
+    uint16_t cmdCLR = packCommand(CMD_READ | REG_CLRERR);
+    SPI.beginTransaction(encoderSettings);
+    digitalWrite(csPin, LOW); delayMicroseconds(1);
+    SPI.transfer16(cmdCLR);
+    digitalWrite(csPin, HIGH);
+    SPI.endTransaction();
+    
+    return data; // Return early, the data is garbage anyway
+  }
+
+  // --- Data Parsing ---
+  data.agc = respAGC & 0xFF;                  // Bottom 8 bits
+  data.alarmLo = (respAGC >> 10) & 0x01;      // Bit 10
+  data.alarmHi = (respAGC >> 11) & 0x01;      // Bit 11
+  data.magRaw = respMAG & 0x3FFF;             // Bottom 14 bits
+  data.angleRaw = respANGLE & 0x3FFF;         // Bottom 14 bits
+
+  return data;
+}
