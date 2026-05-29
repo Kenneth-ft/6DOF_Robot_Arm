@@ -20,6 +20,7 @@ This isn't a standard, blocking `delay()` loop. The firmware is built for non-bl
 
 ## 📍 Pin Mapping (Current Setup)
 
+### Teensy 4.1
 * **SPI Bus:** `MOSI/MISO/SCK` (Hardware Default)
 * **Encoder CS:** Pin `10`
 * **Joint 1 Stepper:** `PUL: 24` | `DIR: 25` | `ENA: 26`
